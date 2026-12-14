@@ -130,6 +130,22 @@
     border: 1px solid rgba(255,40,40,0.3);
     animation: blink 1s infinite;
 }
+.badge-dormindo {
+    background: rgba(120,140,255,0.12); color: #9aa8ff;
+    border: 1px solid rgba(120,140,255,0.3);
+}
+.badge-acordando {
+    background: rgba(255,190,0,0.12); color: #ffcc33;
+    border: 1px solid rgba(255,190,0,0.3);
+}
+.dot-dormindo  { background: #9aa8ff; animation: pulse 3s infinite; }
+.dot-acordando { background: #ffcc33; animation: pulse 0.6s infinite; }
+.camera-card.dormindo  { border-color: rgba(120,140,255,0.35); }
+.camera-card.acordando { border-color: rgba(255,190,0,0.5); }
+.badge-solar { background: rgba(255,200,0,0.1); color: #ffc933;
+               border: 1px solid rgba(255,200,0,0.25); }
+.badge-ram   { background: rgba(255,140,0,0.15); color: #ff9a33;
+               border: 1px solid rgba(255,140,0,0.35); }
 .badge-noturno {
     background: rgba(100,100,200,0.15);
     color: #aaaaff;
@@ -297,11 +313,21 @@
             <div>
                 <div class="stat-num" style="color:var(--offline)"
                      id="count-offline">
-                    {{ cameras|rejectattr('online')|list|length }}
+                    {{ cameras|selectattr('estado', 'equalto', 'offline')|list|length }}
                 </div>
                 <div class="stat-label">Offline</div>
             </div>
             <span style="font-size:18px;opacity:.4">🔴</span>
+        </div>
+        <div class="stat-item">
+            <div>
+                <div class="stat-num" style="color:#9aa8ff"
+                     id="count-dormindo">
+                    {{ cameras|selectattr('estado', 'in', ['dormindo', 'acordando'])|list|length }}
+                </div>
+                <div class="stat-label">Dormindo (solar)</div>
+            </div>
+            <span style="font-size:18px;opacity:.4">😴</span>
         </div>
         <div class="stat-item">
             <div>
@@ -336,7 +362,7 @@
     {% if cameras %}
     <div class="cameras-grid" id="cameras-grid">
         {% for cam in cameras %}
-        <div class="camera-card {% if cam.online %}online{% endif %} {% if cam.ptz_patrulha %}patrulhando{% endif %}"
+        <div class="camera-card {% if cam.online %}online{% endif %} {% if cam.estado in ['dormindo','acordando'] %}{{ cam.estado }}{% endif %} {% if cam.ptz_patrulha %}patrulhando{% endif %}"
              id="card-{{ cam.id }}">
 
             <div class="camera-header">
@@ -347,7 +373,9 @@
                     {% endif %}
                     <div style="overflow:hidden">
                         <div class="camera-name">{{ cam.nome }}</div>
-                        <div class="camera-meta">{{ cam.ip }}:{{ cam.porta }}</div>
+                        <div class="camera-meta">{{ cam.ip }}:{{ cam.porta }}
+                            {% if cam.camera_solar %}<span id="lat-{{ cam.id }}"
+                                  style="color:var(--text-muted)"></span>{% endif %}</div>
                     </div>
                 </div>
                 <div class="camera-badges">
@@ -362,6 +390,14 @@
                           title="Objetos detectados">
                         🧠 <span id="ia-objetos-{{ cam.id }}"></span>
                     </span>
+                    <span class="badge badge-solar"
+                          id="badge-solar-{{ cam.id }}"
+                          style="display:{{ 'inline-flex' if cam.camera_solar else 'none' }}"
+                          title="Câmera solar (economia de energia)">🔋 Solar</span>
+                    <span class="badge badge-ram"
+                          id="badge-ram-{{ cam.id }}"
+                          style="display:none"
+                          title="Gravando na RAM até a IA confirmar o evento">🧠 Analisando</span>
                     <span class="badge badge-noturno"
                           id="badge-noturno-{{ cam.id }}"
                           style="display:none">🌙 Noturno</span>
@@ -369,13 +405,13 @@
                           id="badge-gravando-{{ cam.id }}"
                           style="display:none">⏺ REC</span>
                     <span class="badge
-                        {% if cam.online %}badge-online{% else %}badge-offline{% endif %}"
+                        {% if cam.online %}badge-online{% elif cam.estado == 'dormindo' %}badge-dormindo{% elif cam.estado == 'acordando' %}badge-acordando{% else %}badge-offline{% endif %}"
                           id="badge-{{ cam.id }}">
                         <span class="dot
-                            {% if cam.online %}dot-online{% else %}dot-offline{% endif %}"
+                            {% if cam.online %}dot-online{% elif cam.estado == 'dormindo' %}dot-dormindo{% elif cam.estado == 'acordando' %}dot-acordando{% else %}dot-offline{% endif %}"
                               id="dot-{{ cam.id }}"></span>
                         <span id="status-{{ cam.id }}">
-                            {{ 'Online' if cam.online else 'Offline' }}
+                            {% if cam.online %}Online{% elif cam.estado == 'dormindo' %}💤 Dormindo{% elif cam.estado == 'acordando' %}⚡ Acordando{% else %}Offline{% endif %}
                         </span>
                     </span>
                 </div>
@@ -449,6 +485,7 @@ document.addEventListener('visibilitychange', function () {
             .then(data => {
                 let online    = 0;
                 let offline   = 0;
+                let dormindo  = 0;
                 let gravando  = 0;
                 let comIa     = 0;
                 let patrulha  = 0;
@@ -470,18 +507,49 @@ document.addEventListener('visibilitychange', function () {
                     if (!badge) return;
 
                     // Status online/offline
+                    card.classList.remove('dormindo', 'acordando');
                     if (cam.online) {
                         badge.className    = 'badge badge-online';
                         dot.className      = 'dot dot-online';
                         status.textContent = 'Online';
                         card.classList.add('online');
                         online++;
+                    } else if (cam.estado === 'dormindo') {
+                        badge.className    = 'badge badge-dormindo';
+                        dot.className      = 'dot dot-dormindo';
+                        status.textContent = '💤 Dormindo';
+                        card.classList.remove('online');
+                        card.classList.add('dormindo');
+                        dormindo++;
+                    } else if (cam.estado === 'acordando') {
+                        badge.className    = 'badge badge-acordando';
+                        dot.className      = 'dot dot-acordando';
+                        status.textContent = '⚡ Acordando';
+                        card.classList.remove('online');
+                        card.classList.add('acordando');
+                        dormindo++;
                     } else {
                         badge.className    = 'badge badge-offline';
                         dot.className      = 'dot dot-offline';
                         status.textContent = 'Offline';
                         card.classList.remove('online');
                         offline++;
+                    }
+
+                    // Câmera solar: latência do ping e gravação em RAM
+                    const lat = document.getElementById('lat-' + cam.id);
+                    if (lat) {
+                        lat.textContent = (cam.latencia_ms != null)
+                            ? ' · ping ' + Math.round(cam.latencia_ms) + ' ms'
+                            : '';
+                    }
+                    const badgeSolar = document.getElementById('badge-solar-' + cam.id);
+                    if (badgeSolar) {
+                        badgeSolar.style.display = cam.solar ? 'inline-flex' : 'none';
+                    }
+                    const badgeRam = document.getElementById('badge-ram-' + cam.id);
+                    if (badgeRam) {
+                        badgeRam.style.display = cam.gravando_ram ? 'inline-flex' : 'none';
                     }
 
                     // Status gravando
@@ -557,11 +625,13 @@ document.addEventListener('visibilitychange', function () {
                 // Atualiza contadores
                 const co = document.getElementById('count-online');
                 const cf = document.getElementById('count-offline');
+                const cd = document.getElementById('count-dormindo');
                 const cg = document.getElementById('count-gravando');
                 const ci = document.getElementById('count-ia');
                 const cp = document.getElementById('count-patrulha');
                 if (co) co.textContent = online;
                 if (cf) cf.textContent = offline;
+                if (cd) cd.textContent = dormindo;
                 if (cg) cg.textContent = gravando;
                 if (ci) ci.textContent = comIa;
                 if (cp) cp.textContent = patrulha;

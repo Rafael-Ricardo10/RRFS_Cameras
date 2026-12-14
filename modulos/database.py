@@ -20,6 +20,10 @@ Not Implemented"). Nesse caso, a posição é guardada como coordenadas
 absolutas (pan/tilt/zoom) direto no nosso banco, e o retorno a ela é
 feito via AbsoluteMove em vez de GotoPreset. Ver ptz_controle.py.
 
+NOVO (v9): coluna camera_solar — marca câmeras iCSee/XMeye solares que
+dormem em economia de energia; o RRFS passa a monitorar o ping (latência)
+em vez de tratá-las como "offline" (ver modulos/energia_solar.py).
+
 NOVO (v8): coluna ptz_patrulha_continua — permite que a patrulha
 percorra os presets de forma CONTÍNUA (sem parar o tempo configurado
 em cada posição), controlada apenas pela velocidade escolhida pelo
@@ -75,6 +79,7 @@ def iniciar_banco(db_path: str) -> None:
         protocolo               TEXT    NOT NULL DEFAULT 'rtsp',
         rtsp_path               TEXT    NOT NULL DEFAULT '',
         transporte              TEXT    NOT NULL DEFAULT 'auto',
+        camera_solar            INTEGER NOT NULL DEFAULT 0,
         ativa                   INTEGER NOT NULL DEFAULT 1,
         gravar                  INTEGER NOT NULL DEFAULT 0,
         sensibilidade           INTEGER NOT NULL DEFAULT 50,
@@ -206,6 +211,8 @@ def iniciar_banco(db_path: str) -> None:
             "ALTER TABLE cameras ADD COLUMN zona_pontos TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE cameras ADD COLUMN rtsp_path   TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE cameras ADD COLUMN transporte  TEXT NOT NULL DEFAULT 'auto'",
+            # ── NOVO (v9): câmera solar/bateria (dorme em economia de energia)
+            "ALTER TABLE cameras ADD COLUMN camera_solar INTEGER NOT NULL DEFAULT 0",
 
             # Colunas de IA
             "ALTER TABLE cameras ADD COLUMN ia_ativa              INTEGER NOT NULL DEFAULT 0",

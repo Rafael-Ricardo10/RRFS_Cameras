@@ -520,15 +520,35 @@ input:checked + .slider:before {
                             {% endif %}
                         </td>
                         <td>
-                            <span class="badge
-                                {% if cam.online %}badge-online
-                                {% else %}badge-offline{% endif %}">
-                                <span class="dot
-                                    {% if cam.online %}dot-online
-                                    {% else %}dot-offline{% endif %}">
-                                </span>
-                                {{ 'Online' if cam.online else 'Offline' }}
+                            {% if cam.online %}
+                            <span class="badge badge-online">
+                                <span class="dot dot-online"></span> Online
                             </span>
+                            {% elif cam.estado == 'dormindo' %}
+                            <span class="badge" style="background:rgba(120,140,255,0.12);color:#9aa8ff;border:1px solid rgba(120,140,255,0.3)">
+                                💤 Dormindo
+                            </span>
+                            {% elif cam.estado == 'acordando' %}
+                            <span class="badge" style="background:rgba(255,190,0,0.12);color:#ffcc33;border:1px solid rgba(255,190,0,0.3)">
+                                ⚡ Acordando
+                            </span>
+                            {% else %}
+                            <span class="badge badge-offline">
+                                <span class="dot dot-offline"></span> Offline
+                            </span>
+                            {% endif %}
+                            <form method="POST"
+                                  action="{{ url_for('cameras.atualizar_solar', cam_id=cam.id) }}"
+                                  style="margin-top:6px"
+                                  title="Câmera solar / a bateria: dormir não é offline">
+                                <input type="hidden" name="camera_solar"
+                                       value="{{ '0' if cam.camera_solar else '1' }}">
+                                <button type="submit" class="btn btn-secondary btn-sm"
+                                        style="padding:3px 8px;font-size:11px;
+                                               {% if cam.camera_solar %}color:#ffc933;border-color:rgba(255,200,0,0.4){% endif %}">
+                                    🔋 Solar: {{ 'SIM' if cam.camera_solar else 'não' }}
+                                </button>
+                            </form>
                         </td>
 
                         <!-- Toggle Gravar -->
@@ -770,6 +790,25 @@ input:checked + .slider:before {
                     </div>
                 </div>
 
+                <!-- Câmera solar -->
+                <div class="form-group" style="margin-bottom:16px">
+                    <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;
+                                  background:var(--bg-input);border:1px solid var(--border);
+                                  border-radius:var(--radius);padding:10px 12px">
+                        <input type="checkbox" name="camera_solar" id="f-solar" value="1"
+                               style="margin-top:3px">
+                        <span>
+                            <strong>🔋 Câmera solar / a bateria</strong>
+                            <span class="hint" style="display:block;margin-top:2px">
+                                Ela dorme em economia de energia (só o Wi-Fi fica ligado).
+                                O RRFS monitora o <strong>ping</strong>: latência alta = dormindo
+                                (não é offline); quando a latência cai, a câmera acordou e a
+                                gravação começa na hora, na RAM, até a IA confirmar o evento.
+                            </span>
+                        </span>
+                    </label>
+                </div>
+
                 <!-- Usuário + Senha -->
                 <div style="display:grid;
                             grid-template-columns:1fr 1fr;
@@ -947,6 +986,8 @@ function trocarProtocolo() {
     document.getElementById('lbl-porta').textContent  = dvrip ? 'Porta DVRIP' : 'Porta RTSP';
     document.getElementById('hint-porta').textContent = dvrip ? 'Padrão iCSee/XM: 34567' : 'Padrão: 554';
     document.getElementById('f-porta').value = dvrip ? '34567' : '554';
+    // iCSee/XMeye sem RTSP quase sempre é solar: sugere marcar
+    if (dvrip) document.getElementById('f-solar').checked = true;
     if (dvrip) document.getElementById('f-rtsp-path').value = '';
     atualizarPreview();
 }

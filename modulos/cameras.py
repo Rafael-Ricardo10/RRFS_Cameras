@@ -22,7 +22,8 @@ from flask_login import login_required, current_user
 
 from modulos.database  import get_conexao
 from modulos.streaming import (adicionar_stream, remover_stream,
-                                status_stream, listar_streams,
+                                status_stream, estado_stream, listar_streams,
+                                atualizar_solar_stream,
                                 atualizar_config_stream,
                                 atualizar_zona_stream,
                                 atualizar_config_ia_stream)
@@ -83,6 +84,7 @@ def dashboard():
 
     for cam in cameras:
         cam['online']         = status_stream(cam['id'])
+        cam['estado']         = estado_stream(cam['id'])
         cam['ptz_patrulha']   = patrulha_ativa(cam['id'])
 
     return render_template('dashboard.html',
@@ -128,6 +130,7 @@ def configuracoes():
 
     for cam in cameras:
         cam['online']            = status_stream(cam['id'])
+        cam['estado']            = estado_stream(cam['id'])
         cam['tem_zona']          = bool(cam.get('zona_pontos', ''))
         cam['transporte']        = cam.get('transporte', 'auto')
         cam['ptz_patrulha_rodando'] = patrulha_ativa(cam['id'])
@@ -155,6 +158,7 @@ def adicionar_camera():
     rtsp_path  = request.form.get('rtsp_path',  '').strip()
     transporte = request.form.get('transporte', 'auto').strip()
     protocolo  = request.form.get('protocolo',  'rtsp').strip().lower()
+    camera_solar = 1 if request.form.get('camera_solar') == '1' else 0
     if protocolo not in ('rtsp', 'dvrip'):
         protocolo = 'rtsp'
     if protocolo == 'dvrip':
@@ -181,14 +185,15 @@ def adicionar_camera():
             cursor = conn.execute(
                 """INSERT INTO cameras
                    (nome, ip, porta, usuario, senha, protocolo,
-                    rtsp_path, transporte, gravar, sensibilidade, zona_pontos,
+                    rtsp_path, transporte, camera_solar,
+                    gravar, sensibilidade, zona_pontos,
                     ia_ativa, detectar_pessoa, detectar_veiculo,
                     detectar_animal, reconhecimento_facial,
                     confianca_minima, modo_gravacao)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 50, '',
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 50, '',
                            0, 1, 0, 0, 0, 0.5, 'movimento')""",
                 (nome, ip, porta_int, usuario, senha, protocolo,
-                 rtsp_path, transporte)
+                 rtsp_path, transporte, camera_solar)
             )
             cam_id = cursor.lastrowid
 
@@ -209,7 +214,8 @@ def adicionar_camera():
             current_app.config['GRAVACOES_PATH'],
             current_app.config['THUMBS_PATH'],
             current_app.config['ROSTOS_PATH'],
-            '', transporte
+            '', transporte,
+            ip=ip, camera_solar=bool(camera_solar), porta=porta_int
         )
         flash(f'Câmera "{nome}" adicionada com sucesso!', 'success')
     except Exception as e:
@@ -238,6 +244,33 @@ def remover_camera(cam_id: int):
                     "DELETE FROM cameras WHERE id=?", (cam_id,)
                 )
                 flash(f'Câmera "{row["nome"]}" removida.', 'success')
+    except Exception as e:
+        flash(f'Erro: {e}', 'danger')
+    return redirect(url_for('cameras.configuracoes'))
+
+
+# ── Câmera solar (liga/desliga o monitor de energia) ─────────────────────
+@cameras_bp.route('/camera/solar/<int:cam_id>', methods=['POST'])
+@login_required
+def atualizar_solar(cam_id: int):
+    db    = current_app.config['DB_PATH']
+    solar = request.form.get('camera_solar') == '1'
+    try:
+        with get_conexao(db) as conn:
+            row = conn.execute(
+                "SELECT ip FROM cameras WHERE id=?", (cam_id,)
+            ).fetchone()
+            if not row:
+                flash('Câmera não encontrada.', 'danger')
+                return redirect(url_for('cameras.configuracoes'))
+            conn.execute(
+                "UPDATE cameras SET camera_solar=? WHERE id=?",
+                (1 if solar else 0, cam_id)
+            )
+        atualizar_solar_stream(cam_id, solar, row['ip'])
+        flash('Modo câmera solar ' + ('ATIVADO — o RRFS monitora o ping e '
+              'não trata mais o sono como offline.' if solar else
+              'desativado.'), 'success')
     except Exception as e:
         flash(f'Erro: {e}', 'danger')
     return redirect(url_for('cameras.configuracoes'))
@@ -440,4 +473,5 @@ def api_status():
 @cameras_bp.route('/api/status/<int:cam_id>')
 @login_required
 def api_status_camera(cam_id: int):
-    return jsonify({'id': cam_id, 'online': status_stream(cam_id)})
+    return jsonify({'id': cam_id, 'online': status_stream(cam_id),
+                    'estado': estado_stream(cam_id)})

@@ -1,34 +1,40 @@
 # ══════════════════════════════════════════════════════
-# RRFS Cameras - Dependências Python
+# RRFS Cameras - Dependências Python  (servidor SOMENTE CPU, sem GPU)
 # ══════════════════════════════════════════════════════
 
 # ── Core (Web Server) ────────────────────────────────
 Flask
 Flask-Login
 Werkzeug
+waitress
 
 # ── Visão Computacional ──────────────────────────────
 opencv-python-headless
 numpy
 
-# ── Inteligência Artificial: Detecção de Objetos ─────
+# ── Inteligência Artificial: Detecção de Objetos (CPU) ─
+# O install.sh instala torch/torchvision do índice CPU-only da PyTorch
+# (https://download.pytorch.org/whl/cpu): ~200 MB em vez de ~2 GB com CUDA.
+# Instalação manual:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 ultralytics
 torch
 torchvision
 
 # ── Reconhecimento Facial (OPCIONAL) ─────────────────
-# Se não instalar estas duas linhas, o sistema funciona normalmente,
-# apenas com o reconhecimento facial desativado.
-# dlib
-# face_recognition
+# Sem estas duas linhas o sistema funciona normalmente, só sem facial.
 face_recognition
 dlib
 
 # ── Utilitários ────────────────────────────────────────
 Pillow
 
-# FFmpeg (conversão de vídeo H.264)
-#sudo apt update && sudo apt install ffmpeg -y
-# Necessário para COMPILAR dlib (usado pelo face_recognition)
-#sudo apt install -y cmake build-essential libopenblas-dev liblapack-dev
-#sudo apt install -y libglib2.0-0 libsm6 libxext6 libxrender1
+# ══════════════════════════════════════════════════════
+# Pacotes do sistema (apt) — não são instalados pelo pip:
+#   sudo apt update && sudo apt install -y ffmpeg iputils-ping
+#     ffmpeg       → conversão H.264 e áudio das gravações
+#     iputils-ping → monitor de energia das câmeras SOLARES (latência)
+#   Para COMPILAR o dlib (face_recognition):
+#   sudo apt install -y cmake build-essential libopenblas-dev liblapack-dev
+#   sudo apt install -y libglib2.0-0 libsm6 libxext6 libxrender1
+# ══════════════════════════════════════════════════════

@@ -23,6 +23,18 @@ métodos da classe mas nunca haviam sido inicializados no __init__:
   - self._pessoas_nomes / _pessoas_ids / _pessoas_encodings (idem)
 """
 
+"""
+NOVO v3 — SOMENTE CPU (servidor sem placa de vídeo)
+  • A GPU é ignorada por padrão (RRFS_USAR_GPU=1 reativa, se um dia houver).
+  • Threads do PyTorch limitadas (RRFS_IA_THREADS) para sobrar CPU para
+    a captura de vídeo; resolução padrão do YOLO 480 (RRFS_YOLO_IMGSZ).
+  • YOLO só procura as classes das categorias marcadas na câmera.
+  • Ignora detecções minúsculas (ruído) e pássaros (RRFS_INCLUIR_PASSAROS=1
+    para voltar a contá-los como "animal").
+  • Reconhecimento facial procura o rosto só na metade de cima da pessoa
+    e a galeria passa a guardar o ROSTO recortado (antes: o corpo todo).
+"""
+
 import os
 import sys
 import gc
@@ -48,9 +60,18 @@ ia_bp  = Blueprint('ia', __name__)
 
 
 # ── Importações seguras (não quebra o sistema se não instalado) ───────────
+USAR_GPU = os.environ.get('RRFS_USAR_GPU', '0') == '1'
+
 try:
     import torch
     _TORCH_OK = True
+    try:
+        _n_threads = int(os.environ.get(
+            'RRFS_IA_THREADS', max(1, min(4, (os.cpu_count() or 2) - 1))))
+        torch.set_num_threads(_n_threads)
+        torch.set_num_interop_threads(1)
+    except Exception:
+        pass
 except ImportError:
     _TORCH_OK = False
     logger.warning(
@@ -130,14 +151,22 @@ except ValueError:
     TOLERANCIA_FACIAL_PADRAO = 0.5
 
 # Resolução de inferência do YOLO (maior = detecta objetos menores, mais CPU).
-# Ajuste com RRFS_YOLO_IMGSZ (ex: 416 em CPU fraca, 640 padrão, 960 com GPU).
+# Ajuste com RRFS_YOLO_IMGSZ (ex: 416 em CPU fraca, 480 padrão CPU, 640 se
+# estiver perdendo pessoas pequenas/distantes).
 try:
-    YOLO_IMGSZ = int(os.environ.get('RRFS_YOLO_IMGSZ', '640'))
+    YOLO_IMGSZ = int(os.environ.get('RRFS_YOLO_IMGSZ', '480'))
 except ValueError:
-    YOLO_IMGSZ = 640
+    YOLO_IMGSZ = 480
 
 # ── Cooldown para não floodar galeria de rostos (segundos) ────────────────
 COOLDOWN_SALVAR_ROSTO = 20
+
+# ── Filtros de qualidade (menos falso positivo, menos CPU) ─────────────────
+AREA_MIN_FRACAO   = 0.0008   # caixa menor que 0,08% do frame = ruído
+FACE_MAX_PESSOAS  = 3        # reconhece rostos de no máx. 3 pessoas/frame
+FACE_LARGURA_MIN  = 40       # pessoa mais estreita que isso: sem rosto útil
+if os.environ.get('RRFS_INCLUIR_PASSAROS', '0') != '1':
+    CLASSES_INTERESSE.pop(14, None)   # pássaro: gerava eventos demais
 
 # ── Resolução do caminho do modelo YOLO (persistente, fora do binário) ───
 def _resolver_dados_dir_ia() -> str:
@@ -216,7 +245,7 @@ class MotorIA:
     # ── Hardware ─────────────────────────────────────────────────────────
     def _detectar_hardware(self):
         """Detecta automaticamente se há GPU NVIDIA disponível."""
-        if _TORCH_OK and torch.cuda.is_available():
+        if USAR_GPU and _TORCH_OK and torch.cuda.is_available():
             self.device = 'cuda'
             try:
                 gpu_nome = torch.cuda.get_device_name(0)
@@ -226,7 +255,9 @@ class MotorIA:
         else:
             self.device = 'cpu'
             logger.info(
-                "🖥️ Nenhuma GPU detectada · usando CPU para inferência de IA"
+                "🖥️ IA em modo CPU "
+                f"(threads={torch.get_num_threads() if _TORCH_OK else '?'}, "
+                f"imgsz={YOLO_IMGSZ})"
             )
 
     def recarregar_hardware(self):
@@ -258,7 +289,7 @@ class MotorIA:
             'face_ok'        : _FACE_OK,
             'torch_ok'       : _TORCH_OK,
         }
-        if _TORCH_OK and torch.cuda.is_available():
+        if USAR_GPU and _TORCH_OK and torch.cuda.is_available():
             info['gpu_disponivel'] = True
             try:
                 info['gpu_nome'] = torch.cuda.get_device_name(0)
@@ -304,6 +335,15 @@ class MotorIA:
 
         objetos = []
         try:
+            # só procura as classes das categorias marcadas (mais rápido)
+            ids = [i for i, n in CLASSES_INTERESSE.items()
+                   if not categorias_permitidas or
+                   CATEGORIA_MAP.get(n) in categorias_permitidas]
+            if not ids:
+                return []
+            fh, fw = frame.shape[:2]
+            area_min = AREA_MIN_FRACAO * fw * fh
+
             with self._lock_inferencia:
                 resultados = self.modelo.predict(
                     frame,
@@ -311,6 +351,8 @@ class MotorIA:
                     conf=confianca_min,
                     device=self.device,
                     imgsz=YOLO_IMGSZ,
+                    classes=ids,
+                    max_det=30,
                     half=(self.device == 'cuda')
                 )
 
@@ -329,6 +371,8 @@ class MotorIA:
 
                 confianca      = float(box.conf[0])
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
+                if (x2 - x1) * (y2 - y1) < area_min:
+                    continue
 
                 objetos.append({
                     'tipo'      : nome_classe,
@@ -412,17 +456,29 @@ class MotorIA:
         if x2 <= x1 or y2 <= y1:
             return None
 
-        regiao = frame[y1:y2, x1:x2]
+        if (x2 - x1) < FACE_LARGURA_MIN:
+            return None
+
+        # O rosto fica na parte de cima da pessoa: procura só ali
+        # (mais rápido e evita achar "rostos" em estampas/placas).
+        y_topo = y1 + int((y2 - y1) * 0.6)
+        regiao = frame[y1:y_topo, x1:x2]
         if regiao.size == 0:
             return None
 
         rgb = None
         try:
             rgb = cv2.cvtColor(regiao, cv2.COLOR_BGR2RGB)
-            localizacoes = face_recognition.face_locations(rgb, model='hog')
+            upsample = 1 if regiao.shape[1] < 250 else 0
+            localizacoes = face_recognition.face_locations(
+                rgb, number_of_times_to_upsample=upsample, model='hog')
 
             if not localizacoes:
                 return None
+
+            # usa o MAIOR rosto encontrado
+            localizacoes = [max(
+                localizacoes, key=lambda l: (l[2] - l[0]) * (l[1] - l[3]))]
 
             encodings = face_recognition.face_encodings(rgb, localizacoes)
             if not encodings:
@@ -435,11 +491,18 @@ class MotorIA:
                 conhecidos = list(self._pessoas_encodings)
                 ids        = list(self._pessoas_ids)
 
+            # recorte do ROSTO (com margem) para a galeria
+            top, right, bottom, left = localizacoes[0]
+            mh, mw = int((bottom - top) * 0.35), int((right - left) * 0.35)
+            rh, rw = regiao.shape[:2]
+            foto = regiao[max(0, top - mh):min(rh, bottom + mh),
+                          max(0, left - mw):min(rw, right + mw)].copy()
+
             resultado = {
                 'nome'       : 'Desconhecido',
                 'pessoa_id'  : None,
                 'confianca'  : 0.0,
-                'foto_rosto' : regiao.copy()
+                'foto_rosto' : foto
             }
 
             if conhecidos:
@@ -566,9 +629,12 @@ def processar_frame_completo(frame: np.ndarray, ia_config: dict) -> dict:
             resultado['tem_animal'] = True
 
     if ia_config.get('reconhecimento_facial') and resultado['tem_pessoa']:
-        for obj in objetos:
-            if obj['tipo'] != 'pessoa':
-                continue
+        pessoas = sorted(
+            (o for o in objetos if o['tipo'] == 'pessoa'),
+            key=lambda o: (o['bbox'][2] - o['bbox'][0]) *
+                          (o['bbox'][3] - o['bbox'][1]),
+            reverse=True)[:FACE_MAX_PESSOAS]
+        for obj in pessoas:
             info_rosto = motor.reconhecer_rosto(frame, obj['bbox'])
             if info_rosto:
                 info_rosto['bbox'] = obj['bbox']
